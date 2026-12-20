@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <sys/time.h>
 #include <vector>
 
 namespace brucemod_native_radio {

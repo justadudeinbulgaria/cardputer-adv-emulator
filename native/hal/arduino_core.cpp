@@ -30,6 +30,7 @@ namespace {
 
 auto g_start_time = std::chrono::steady_clock::now();
 
+CardputerShm s_in_mem_shm{};
 CardputerShm *g_shm = nullptr;
 int g_shm_fd = -1;
 std::string g_sd_dir;
@@ -147,7 +148,17 @@ extern "C" bool native_hal_init(
     tca8418_init(&g_tca);
     es8311_init(&g_es8311);
 
-    if (shm_path && shm_path[0] != '\0') {
+    if (shm_path && strcmp(shm_path, "__in_memory__") == 0) {
+        g_shm = &s_in_mem_shm;
+        memset(g_shm, 0, sizeof(CardputerShm));
+        g_shm->magic = CARDPUTER_SHM_MAGIC;
+        g_shm->version = CARDPUTER_SHM_VERSION;
+        g_shm->width = CARDPUTER_FB_WIDTH;
+        g_shm->height = CARDPUTER_FB_HEIGHT;
+        g_shm->profile = adv_profile ? CARDPUTER_PROFILE_ADV : CARDPUTER_PROFILE_STD;
+        g_shm->battery_mv = 4120;
+        g_shm->backlight = 255;
+    } else if (shm_path && shm_path[0] != '\0') {
         bool exists = (access(shm_path, F_OK) == 0);
         g_shm_fd = open(shm_path, O_RDWR | O_CREAT, 0600);
         if (g_shm_fd < 0) return false;
@@ -191,7 +202,9 @@ extern "C" void native_hal_shutdown(void) {
         g_serial1_rx.clear();
     }
     if (g_shm) {
-        munmap(g_shm, sizeof(CardputerShm));
+        if (g_shm != &s_in_mem_shm) {
+            munmap(g_shm, sizeof(CardputerShm));
+        }
         g_shm = nullptr;
     }
     if (g_shm_fd >= 0) {

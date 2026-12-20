@@ -3,6 +3,19 @@
 
 #include "esp_wifi_types.h"
 
+#ifdef __EMSCRIPTEN__
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint16_t ntohs(uint16_t);
+uint16_t htons(uint16_t);
+uint32_t ntohl(uint32_t);
+uint32_t htonl(uint32_t);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
