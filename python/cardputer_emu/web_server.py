@@ -230,7 +230,11 @@ class WebWorkbenchServer:
             self._uploads_dir.mkdir(parents=True, exist_ok=True)
             safe_name = Path(filename).name or "uploaded_sd.img"
             dst = self._uploads_dir / safe_name
-            dst.write_bytes(sd_bytes)
+            # QEMU's sd_realize requires power-of-2 SD card image size (>= 1 MiB)
+            pow2 = 1024 * 1024
+            while pow2 < len(sd_bytes):
+                pow2 *= 2
+            dst.write_bytes(sd_bytes if pow2 == len(sd_bytes) else (sd_bytes + b"\x00" * (pow2 - len(sd_bytes))))
             self.sd_path = str(dst)
             self.no_sd = False
             if self.shm is not None:

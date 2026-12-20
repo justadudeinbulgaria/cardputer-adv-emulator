@@ -4,7 +4,7 @@ set -euo pipefail
 EMU_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 QEMU_SRC="${EMU_ROOT}/build/qemu-src"
 QEMU_BUILD="${EMU_ROOT}/build/qemu"
-PIO_VENV="${EMU_ROOT}/build/pio-venv"
+PIO_VENV="${EMU_ROOT}/.venv"
 
 mkdir -p "${EMU_ROOT}/build"
 

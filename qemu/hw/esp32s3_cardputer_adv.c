@@ -34,6 +34,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "cardputer_shm.h"
 #include "tca8418_model.h"
@@ -1738,6 +1741,18 @@ void esp32s3_cardputer_adv_init(
     const char *prof_env = getenv("CARDPUTER_PROFILE");
     s->adv_profile = !(prof_env && g_ascii_strcasecmp(prof_env, "std") == 0);
 
+#ifdef __EMSCRIPTEN__
+    static CardputerShm s_wasm_qemu_shm;
+    memset(&s_wasm_qemu_shm, 0, sizeof(s_wasm_qemu_shm));
+    s_wasm_qemu_shm.magic = CARDPUTER_SHM_MAGIC;
+    s_wasm_qemu_shm.version = CARDPUTER_SHM_VERSION;
+    s_wasm_qemu_shm.width = CARDPUTER_FB_WIDTH;
+    s_wasm_qemu_shm.height = CARDPUTER_FB_HEIGHT;
+    s_wasm_qemu_shm.profile = s->adv_profile ? CARDPUTER_PROFILE_ADV : CARDPUTER_PROFILE_STD;
+    s_wasm_qemu_shm.battery_mv = 4120;
+    s_wasm_qemu_shm.backlight = 255;
+    s->shm = &s_wasm_qemu_shm;
+#else
     const char *shm_path = getenv("CARDPUTER_SHM_PATH");
     if (shm_path && shm_path[0] != '\0') {
         s->shm_fd = open(shm_path, O_RDWR | O_CREAT, 0600);
@@ -1764,6 +1779,7 @@ void esp32s3_cardputer_adv_init(
             }
         }
     }
+#endif
 
     static uint16_t fallback_fb[CARDPUTER_FB_PIXELS];
     tca8418_init(&s->tca);
@@ -1878,3 +1894,81 @@ void esp32s3_cardputer_adv_init(
     s->poll_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, cp_poll_timer_cb, s);
     timer_mod(s->poll_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 2000000ULL);
 }
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE uint16_t *cardputer_qemu_fb_ptr(void)
+{
+    return g_cp.shm ? g_cp.shm->fb_rgb565 : NULL;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t cardputer_qemu_frame_seq(void)
+{
+    return g_cp.shm ? (uint32_t)g_cp.shm->frame_seq : 0u;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t cardputer_qemu_flags(void)
+{
+    return g_cp.shm ? g_cp.shm->flags : 0u;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t cardputer_qemu_battery_mv(void)
+{
+    return g_cp.shm ? (uint32_t)g_cp.shm->battery_mv : 4120u;
+}
+
+EMSCRIPTEN_KEEPALIVE void cardputer_qemu_push_key(uint8_t raw_code, int pressed)
+{
+    if (!g_cp.shm) return;
+    uint8_t ev = (raw_code & 0x7Fu) | (pressed ? 0x80u : 0x00u);
+    cardputer_ring_write(
+        &g_cp.shm->key_ring.head,
+        &g_cp.shm->key_ring.tail,
+        g_cp.shm->key_ring.data,
+        CARDPUTER_KEY_RING_SIZE,
+        &ev,
+        1
+    );
+}
+
+EMSCRIPTEN_KEEPALIVE void cardputer_qemu_set_g0(int pressed)
+{
+    if (g_cp.shm) {
+        g_cp.shm->gpio0_pressed = pressed ? 1 : 0;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void cardputer_qemu_set_battery_mv(int mv)
+{
+    if (g_cp.shm) {
+        if (mv < 0) mv = 0;
+        if (mv > 5000) mv = 5000;
+        g_cp.shm->battery_mv = (uint16_t)mv;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void cardputer_qemu_serial_rx(const uint8_t *buf, int len)
+{
+    if (!g_cp.shm || !buf || len <= 0) return;
+    cardputer_ring_write(
+        &g_cp.shm->serial_rx_ring.head,
+        &g_cp.shm->serial_rx_ring.tail,
+        g_cp.shm->serial_rx_ring.data,
+        CARDPUTER_SERIAL_RX_RING_SIZE,
+        buf,
+        (uint32_t)len
+    );
+}
+
+EMSCRIPTEN_KEEPALIVE int cardputer_qemu_serial_tx_drain(uint8_t *out_buf, int max_len)
+{
+    if (!g_cp.shm || !out_buf || max_len <= 0) return 0;
+    return (int)cardputer_ring_read(
+        &g_cp.shm->serial_tx_ring.head,
+        &g_cp.shm->serial_tx_ring.tail,
+        g_cp.shm->serial_tx_ring.data,
+        CARDPUTER_SERIAL_TX_RING_SIZE,
+        out_buf,
+        (uint32_t)max_len
+    );
+}
+#endif

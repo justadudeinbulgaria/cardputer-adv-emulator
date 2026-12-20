@@ -147,7 +147,7 @@ function makeSfnEntry(short11Str, attr, cluster, size) {
   return ent;
 }
 
-export function buildFat32Image(files = [], sizeMb = 36, label = "BRUCEMOD") {
+export function buildFat32Image(files = [], sizeMb = 64, label = "BRUCEMOD") {
   const effectiveMb = Math.max(36, sizeMb | 0);
   const totalSectors = (effectiveMb * 1024 * 1024) / SECTOR_SIZE;
   const partStart = 2048;

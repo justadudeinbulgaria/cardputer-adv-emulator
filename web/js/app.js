@@ -419,7 +419,7 @@ class WorkbenchApp {
       this.stagedSdFiles.push({ path: dest, data: bytes });
       await this.driver?.writeSdFile(dest, bytes);
       if (this.mode === "hw" && this.driver && !this.localDaemonAvailable) {
-        const fatImg = buildFat32Image(this.stagedSdFiles, 36, "BRUCEMOD");
+        const fatImg = buildFat32Image(this.stagedSdFiles, 64, "BRUCEMOD");
         await this.driver.loadSdImage(fatImg, "brucemod_sd.img");
       }
       this._renderStagedSdList(`Added ${dest} (${bytes.length} B)`);
