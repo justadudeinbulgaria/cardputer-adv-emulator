@@ -61,7 +61,7 @@ build_flags =
     -Wl,--wrap=_ZN10tft_logger10drawStringERK6Stringllh
     -Wl,--wrap=_ZN10tft_logger16drawCentreStringERK6Stringllh
     -Wl,--wrap=_ZN10tft_logger15drawRightStringERK6Stringllh
-    -Wl,--wrap=_ZN10tft_logger5printERK6String
+    -Wl,--wrap=_ZN5Print5printERK6String
 EOF
 
 "${PIO_BIN}" run -d "${FW_ROOT}" -c "${TMP_INI}" -e m5stack-cardputer-qemu

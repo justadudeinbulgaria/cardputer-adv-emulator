@@ -3,6 +3,7 @@
 #include "qemu_mmio_bridge.h"
 
 #include <Arduino.h>
+#include <globals.h>
 #include <tftLogger.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
@@ -306,10 +307,12 @@ int16_t __wrap__ZN10tft_logger15drawRightStringERK6Stringllh(tft_logger *self, c
     return __real__ZN10tft_logger15drawRightStringERK6Stringllh(self, s, x, y, font);
 }
 
-size_t __real__ZN10tft_logger5printERK6String(tft_logger *self, const String &s);
-size_t __wrap__ZN10tft_logger5printERK6String(tft_logger *self, const String &s) {
-    qemu_bridge_log_text(s.c_str(), self ? self->getCursorX() : 0, self ? self->getCursorY() : 0, self ? self->getTextSize() : 1);
-    return __real__ZN10tft_logger5printERK6String(self, s);
+size_t __real__ZN5Print5printERK6String(Print *self, const String &s);
+size_t __wrap__ZN5Print5printERK6String(Print *self, const String &s) {
+    if (reinterpret_cast<const void *>(self) == reinterpret_cast<const void *>(&tft)) {
+        qemu_bridge_log_text(s.c_str(), tft.getCursorX(), tft.getCursorY(), tft.getTextSize());
+    }
+    return __real__ZN5Print5printERK6String(self, s);
 }
 
 } // extern "C"

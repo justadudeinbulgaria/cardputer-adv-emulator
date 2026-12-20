@@ -99,6 +99,7 @@ def test_unformatted_64gb_sdxc_exfat_boot_dialog_skip_and_sd_manager_format(tmp_
 
         # Must show Unformatted SD prompt with SDXC + 64.0 GB + exFAT
         emu.wait_text("Unformatted SD", timeout_ms=25000 if backend == "qemu" else 10000)
+        emu.wait_text("Format as FAT32?", timeout_ms=6000)
         vis_dlg = " ".join(emu.screen_json().get("visible_text", []))
         assert "SDXC" in vis_dlg, f"Expected SDXC card type in boot dialog, got: {vis_dlg}"
         assert "64.0 GB" in vis_dlg, f"Expected 64.0 GB capacity in boot dialog, got: {vis_dlg}"
@@ -124,6 +125,7 @@ def test_unformatted_64gb_sdxc_exfat_boot_dialog_skip_and_sd_manager_format(tmp_
         step_to_menu_item(emu, "Card Info", backend=backend)
         emu.key("enter")
         emu.wait_text("Unformatted", timeout_ms=6000)
+        emu.wait_text("ESC / Enter: Back", timeout_ms=6000)
         info_vis = " ".join(emu.screen_json().get("visible_text", []))
         assert "SDXC" in info_vis and "64.0 GB" in info_vis and "exFAT" in info_vis, (
             f"Unexpected unformatted Card Info screen: {info_vis}"
@@ -149,6 +151,7 @@ def test_unformatted_64gb_sdxc_exfat_boot_dialog_skip_and_sd_manager_format(tmp_
         step_to_menu_item(emu, "Card Info", backend=backend)
         emu.key("enter")
         emu.wait_text("Mounted", timeout_ms=6000)
+        emu.wait_text("ESC / Enter: Back", timeout_ms=6000)
         mounted_vis = " ".join(emu.screen_json().get("visible_text", []))
         assert "64.0 GB" in mounted_vis and "32 KB" in mounted_vis, (
             f"Expected Mounted 64.0 GB (32 KB clusters) in Card Info, got: {mounted_vis}"
@@ -198,6 +201,7 @@ def test_boot_format_dialog_accept_formats_128gb_gpt_sdxc_at_boot(tmp_path, back
         emu.key("enter")
 
         emu.wait_text("Unformatted SD", timeout_ms=10000)
+        emu.wait_text("Format as FAT32?", timeout_ms=6000)
         vis = " ".join(emu.screen_json().get("visible_text", []))
         assert "128.0 GB" in vis and "GPT" in vis, f"Expected 128.0 GB GPT in boot dialog, got: {vis}"
 
