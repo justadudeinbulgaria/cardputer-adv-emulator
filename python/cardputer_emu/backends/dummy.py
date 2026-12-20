@@ -38,6 +38,11 @@ while True:
         except OSError:
             pass
         if kind == "asan":
+            try:
+                import resource
+                resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            except Exception:
+                pass
             sys.stderr.write(
                 "=================================================================\n"
                 "==99999==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000010\n"
@@ -146,8 +151,8 @@ class DummyBackend(EmulatorBackend):
         if kind == "dummy-crash":
             crash_kind = payload.get("kind", "asan")
             self._crash_flag.write_text(str(crash_kind), encoding="utf-8")
-            # Wait up to 1s for child process to exit so crash is latched deterministically
-            deadline = time.monotonic() + 1.0
+            # Wait up to 5s for child process to exit so crash is latched deterministically
+            deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline and self.is_alive():
                 time.sleep(0.01)
             return {"triggered": crash_kind}
