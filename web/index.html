@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cardputer ADV Hardware Emulator &amp; Web Workbench</title>
+  <link rel="stylesheet" href="./css/workbench.css" />
+  <script src="./coi-serviceworker.js"></script>
+</head>
+<body>
+  <!-- Explicit Top-Level Hardware vs Browser Preview Mode Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">M5 ADV</span>
+      <div>
+        <h1>Cardputer ADV Emulator Workbench</h1>
+        <div class="brand-sub" id="driver-connection-label">Initializing environment...</div>
+      </div>
+    </div>
+
+    <div class="mode-switch" role="tablist" aria-label="Emulator Execution Mode">
+      <button type="button" class="mode-btn" id="btn-mode-hw" data-mode="hw">
+        <span>&#9881;</span>
+        <span>ESP32-S3 Hardware .bin Emulator</span>
+      </button>
+      <button type="button" class="mode-btn" id="btn-mode-preview" data-mode="preview">
+        <span>&#9889;</span>
+        <span>Quick Browser Preview (60 FPS WASM)</span>
+      </button>
+    </div>
+
+    <div class="toolbar-actions">
+      <button type="button" class="btn" id="btn-scanlines" title="Toggle LCD pixel scanlines">LCD Grid</button>
+      <button type="button" class="btn" id="btn-audio" title="Toggle WebAudio ES8311 speaker">Audio: Off</button>
+      <button type="button" class="btn" id="btn-shot-png">Save .PNG</button>
+      <button type="button" class="btn" id="btn-shot-bmp">Save .BMP</button>
+      <button type="button" class="btn" id="btn-reset">Reset</button>
+    </div>
+  </header>
+
+  <div class="mode-banner hw" id="mode-banner">
+    <span id="mode-banner-text">
+      <strong>ESP32-S3 Hardware .bin Mode:</strong> Boots real compiled ESP32-S3 Xtensa flash images (<code>.bin</code>) &amp; FAT32 MicroSD images (<code>.img</code>) on ST7789V2 + TCA8418 + ES8311 hardware models.
+    </span>
+    <span id="fps-pill" style="font-family:monospace;font-weight:700">0.0 FPS</span>
+  </div>
+
+  <!-- Option A Dual-Mode Hardware Workbench -->
+  <main class="workbench">
+    <!-- Left Column: Playable M5Stack Cardputer ADV -->
+    <section class="chassis-stage">
+      <div class="cardputer-shell">
+        <div class="cardputer-upper">
+          <div class="tft-bezel">
+            <div class="tft-canvas-wrap" id="tft-wrap">
+              <canvas id="tft-canvas" width="240" height="135"></canvas>
+            </div>
+            <div class="bezel-meta">
+              <span>ST7789V2 240&times;135 RGB565</span>
+              <span id="frame-seq-label">frame #0</span>
+            </div>
+          </div>
+
+          <div class="stamp-module">
+            <div class="stamp-top">
+              <span class="stamp-title">STAMP-S3 ADV</span>
+              <span class="rgb-led" id="rgb-led" title="WS2812 RGB Status LED"></span>
+            </div>
+            <div class="stamp-specs">
+              ESP32-S3 8MB QIO &bull; 0 PSRAM<br />
+              TCA8418 I2C @ 0x34 (IRQ G11)<br />
+              ES8311 Codec @ 0x18 &bull; SPI SD
+            </div>
+            <div class="stamp-controls">
+              <button type="button" class="g0-btn" id="btn-g0" title="Hold 4 seconds for BruceMod FORCE CLOSE">
+                Hold G0 (Side Btn)
+              </button>
+              <span id="sd-pill" style="font-size:11px;font-family:monospace">SD: --</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="kbd-matrix" id="kbd-matrix" aria-label="Cardputer 56-key matrix"></div>
+      </div>
+
+      <div class="kbd-hint">
+        <span><strong>PC Keyboard:</strong> Arrow keys &rarr; <code>; , . /</code> &bull; <code>Enter</code> &rarr; OK &bull; <code>Esc</code> &rarr; <code>`</code> &bull; <code>F1</code> &rarr; <code>Fn</code></span>
+        <span><strong>Sticky Chords:</strong> Click <code>FN</code> / <code>Aa</code> / <code>OPT</code> once to latch next key</span>
+      </div>
+    </section>
+
+    <!-- Right Column: Docked Tabbed Inspector -->
+    <aside class="inspector">
+      <nav class="tab-bar">
+        <button type="button" class="tab-btn active" data-tab="images">Images &amp; SD</button>
+        <button type="button" class="tab-btn" data-tab="serial">Serial CLI</button>
+        <button type="button" class="tab-btn" data-tab="radio">Radio / GPS</button>
+        <button type="button" class="tab-btn" data-tab="telemetry">Telemetry</button>
+      </nav>
+
+      <!-- Tab 1: Images & SD Loader -->
+      <div class="tab-pane active" id="pane-images">
+        <div id="guardrail-alert" class="alert-box alert-guardrail" style="display:none"></div>
+
+        <div class="dropzone" id="image-dropzone">
+          <input type="file" id="file-picker" style="display:none" multiple
+                 accept=".bin,.img,.bmp,.png,.jpg,.jpeg,.js,.bjs,.ir,.sub,.pcap,.txt,.conf,.json" />
+          <div style="font-weight:700;font-size:13px;margin-bottom:4px">
+            Drop Firmware <code>.bin</code>, SD <code>.img</code> / <code>/bruce/*</code> Files, or <code>.bmp/.png</code> Screen Images
+          </div>
+          <div style="font-size:11px;color:var(--text-2)">
+            Renders &amp; inspects client-side on your PC &bull; Click to browse files
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary-hw" id="btn-load-default-bin">
+            Boot Default BruceMod .bin
+          </button>
+          <button type="button" class="btn" id="btn-clear-preview-overlay" style="display:none">
+            Resume Live Emulator Display
+          </button>
+        </div>
+
+        <div class="card-box" id="bin-inspector-card">
+          <h3>Loaded Image / Inspection</h3>
+          <div id="qio-trap-warning" class="alert-box alert-warn" style="display:none;margin-bottom:8px"></div>
+          <div class="kv-grid" id="bin-inspector-grid">
+            <span class="kv-key">Active Mode</span><span id="meta-mode">--</span>
+            <span class="kv-key">Image Name</span><span id="meta-name">Built-in BruceMod</span>
+            <span class="kv-key">Image Type</span><span id="meta-kind">--</span>
+            <span class="kv-key">Project / Ver</span><span id="meta-app">--</span>
+            <span class="kv-key">Flash Header</span><span id="meta-flash">--</span>
+            <span class="kv-key">Partitions</span><span id="meta-parts">--</span>
+          </div>
+        </div>
+
+        <div class="card-box">
+          <h3>Virtual MicroSD (/bruce/)</h3>
+          <div style="font-size:11px;color:var(--text-2);margin-bottom:8px">
+            Drop <code>.js</code>, <code>.pcap</code>, <code>.ir</code>, <code>.txt</code>, or <code>.bmp</code> files above to auto-route into <code>/bruce/*</code>, or drop a raw FAT32/exFAT <code>.img</code> volume to test <code>Files &rarr; SD Manager</code>.
+          </div>
+          <div id="sd-files-list" style="font-family:monospace;font-size:11px;color:#38bdf8">
+            Ready for SD files / disk images.
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: USB / UART Serial CLI -->
+      <div class="tab-pane" id="pane-serial">
+        <div class="serial-log" id="serial-log"></div>
+        <form class="input-row" id="serial-form">
+          <input type="text" class="text-input" id="serial-input"
+                 placeholder="Type BruceMod CLI command (e.g. sd info, free, gh list, help)..." />
+          <button type="submit" class="btn btn-primary-hw">Send</button>
+        </form>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn serial-quick" data-cmd="sd info">sd info</button>
+          <button type="button" class="btn serial-quick" data-cmd="free">free</button>
+          <button type="button" class="btn serial-quick" data-cmd="gh list">gh list</button>
+          <button type="button" class="btn serial-quick" data-cmd="screenshot">screenshot</button>
+          <button type="button" class="btn" id="btn-serial-clear">Clear</button>
+        </div>
+      </div>
+
+      <!-- Tab 3: Virtual Radio, GPS & Battery Injector -->
+      <div class="tab-pane" id="pane-radio">
+        <div class="card-box">
+          <h3>Battery Voltage (<span id="bat-mv-label">4120</span> mV)</h3>
+          <input type="range" id="bat-slider" min="3100" max="4200" step="10" value="4120" style="width:100%" />
+        </div>
+
+        <div class="card-box">
+          <h3>Inject Virtual WiFi AP</h3>
+          <div class="input-row" style="margin-bottom:6px">
+            <input type="text" class="text-input" id="wifi-ssid" value="CorpLab-2.4G" placeholder="SSID" />
+            <input type="text" class="text-input" id="wifi-bssid" value="3C:0F:02:11:22:33" placeholder="BSSID" style="max-width:145px" />
+          </div>
+          <button type="button" class="btn" id="btn-inject-wifi">Inject Beacon</button>
+        </div>
+
+        <div class="card-box">
+          <h3>Inject Virtual BLE Advertisement</h3>
+          <div class="input-row" style="margin-bottom:6px">
+            <input type="text" class="text-input" id="ble-name" value="CardputerTag" placeholder="BLE Name" />
+            <input type="text" class="text-input" id="ble-mac" value="AA:BB:CC:11:22:33" placeholder="MAC" style="max-width:145px" />
+          </div>
+          <button type="button" class="btn" id="btn-inject-ble">Inject BLE Adv</button>
+        </div>
+
+        <div class="card-box">
+          <h3>Inject GPS NMEA Sentence</h3>
+          <div class="input-row">
+            <input type="text" class="text-input" id="gps-nmea"
+                   value="$GPGGA,123519,4241.862,N,02319.314,E,1,08,0.9,550.0,M,36.0,M,,*4B" />
+            <button type="button" class="btn" id="btn-inject-gps">Send</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Live Hardware Telemetry -->
+      <div class="tab-pane" id="pane-telemetry">
+        <div class="card-box">
+          <h3>Runtime Telemetry</h3>
+          <div class="kv-grid">
+            <span class="kv-key">Driver</span><span id="tele-driver">--</span>
+            <span class="kv-key">Free Heap</span><span id="tele-heap">--</span>
+            <span class="kv-key">Min Free Heap</span><span id="tele-min-heap">--</span>
+            <span class="kv-key">Battery</span><span id="tele-bat">--</span>
+            <span class="kv-key">ES8311 Codec</span><span id="tele-audio">--</span>
+            <span class="kv-key">SD Mounted</span><span id="tele-sd">--</span>
+            <span class="kv-key">Cross-Origin Iso</span><span id="tele-coi">--</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,179 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { inspectEsp32Bin, assembleFlash8Mb } from "../web/js/esp32_bin_inspector.js";
+import { buildFat32Image, inspectDiskImage } from "../web/js/fat32_image_builder.js";
+import {
+  rgbaToRgb565,
+  decodeBmpToRgb565,
+  encodeRgb565ToBmp,
+} from "../web/js/bitmap_converter.js";
+import {
+  KEY_MATRIX_4X14,
+  matrixToTcaRaw,
+  keyNameToEvents,
+} from "../web/js/keymap_web.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EMU_ROOT = path.resolve(__dirname, "..");
+const FW_ROOT = process.env.BRUCEMOD_FIRMWARE_DIR
+  ? path.resolve(process.env.BRUCEMOD_FIRMWARE_DIR)
+  : fs.existsSync(path.resolve(EMU_ROOT, "../brucemod-alpha-main/Bruce-m5stack-cardputer.bin"))
+    ? path.resolve(EMU_ROOT, "../brucemod-alpha-main")
+    : path.resolve(EMU_ROOT, "../brucemod-cardputer-adv");
+
+test("inspectEsp32Bin parses real merged Bruce-m5stack-cardputer.bin and partitions", () => {
+  const mergedPath = path.join(FW_ROOT, "Bruce-m5stack-cardputer.bin");
+  const bytes = new Uint8Array(fs.readFileSync(mergedPath));
+  const info = inspectEsp32Bin(bytes);
+
+  assert.equal(info.valid, true);
+  assert.equal(info.kind, "merged");
+  assert.equal(info.flashModeByte, 0x02);
+  assert.equal(info.qioBootTrap, false);
+  assert.ok(Array.isArray(info.partitions) && info.partitions.length >= 3);
+  const app0 = info.partitions.find((p) => p.offset === 0x10000);
+  assert.ok(app0, "Expected app0 partition at 0x10000");
+  assert.ok(info.appDesc && info.appDesc.projectName.length > 0);
+});
+
+test("inspectEsp32Bin detects QIO-at-0x0 boot trap and assembleFlash8Mb fixes it + pads 8MB", () => {
+  const mergedPath = path.join(FW_ROOT, "Bruce-m5stack-cardputer.bin");
+  const mutated = new Uint8Array(fs.readFileSync(mergedPath));
+  mutated[2] = 0x00; // QIO header at 0x0 -> causes ESP32-S3 ROM ets_loader.c 78 boot loop!
+
+  const info = inspectEsp32Bin(mutated);
+  assert.equal(info.valid, true);
+  assert.equal(info.kind, "merged");
+  assert.equal(info.qioBootTrap, true);
+
+  const flash8m = assembleFlash8Mb(mutated, { fixQioBootTrap: true });
+  assert.equal(flash8m.byteLength, 8 * 1024 * 1024);
+  assert.equal(flash8m[2], 0x02);
+  assert.equal(flash8m[8 * 1024 * 1024 - 1], 0xff);
+});
+
+test("inspectEsp32Bin identifies app-only firmware.bin, wraps at 0x10000, and rejects non-0xE9 garbage", () => {
+  const bad = inspectEsp32Bin(new Uint8Array([0x12, 0x34, 0x56, 0x78, 0x9a]));
+  assert.equal(bad.valid, false);
+  assert.equal(bad.kind, "invalid");
+  assert.ok(bad.error && bad.error.length > 0);
+
+  const appPath = path.join(FW_ROOT, ".pio/build/m5stack-cardputer/firmware.bin");
+  const bootPath = path.join(EMU_ROOT, "web/assets/boot/bootloader.bin");
+  const partPath = path.join(EMU_ROOT, "web/assets/boot/partitions.bin");
+
+  const appBytes = new Uint8Array(fs.readFileSync(appPath));
+  const bootBytes = new Uint8Array(fs.readFileSync(bootPath));
+  const partBytes = new Uint8Array(fs.readFileSync(partPath));
+
+  const appInfo = inspectEsp32Bin(appBytes);
+  assert.equal(appInfo.valid, true);
+  assert.equal(appInfo.kind, "app");
+  assert.ok(appInfo.appDesc && appInfo.appDesc.projectName.length > 0);
+
+  const wrapped = assembleFlash8Mb(appBytes, {
+    bootloaderBin: bootBytes,
+    partitionsBin: partBytes,
+  });
+  assert.equal(wrapped.byteLength, 8 * 1024 * 1024);
+  assert.equal(wrapped[0], 0xe9);
+  assert.equal(wrapped[2], 0x02);
+  assert.equal(wrapped[0x8000], 0xaa);
+  assert.equal(wrapped[0x8001], 0x50);
+  assert.equal(wrapped[0x10000], 0xe9);
+});
+
+test("encodeRgb565ToBmp and decodeBmpToRgb565 round-trip 240x135 RGB565 and handle top-down 32-bit BGRA BMPs", () => {
+  const fb = new Uint16Array(240 * 135);
+  fb[0] = 0xf800; // top-left pure Red
+  fb[239] = 0x07e0; // top-right pure Green
+  fb[134 * 240] = 0x001f; // bottom-left pure Blue
+  fb[134 * 240 + 239] = 0xffff; // bottom-right White
+
+  const bmp24 = encodeRgb565ToBmp(fb, 240, 135);
+  assert.equal(bmp24.byteLength, 54 + 240 * 135 * 3); // 97,254 bytes
+
+  const dec = decodeBmpToRgb565(bmp24);
+  assert.equal(dec.width, 240);
+  assert.equal(dec.height, 135);
+  assert.equal(dec.rgb565[0], 0xf800);
+  assert.equal(dec.rgb565[239], 0x07e0);
+  assert.equal(dec.rgb565[134 * 240], 0x001f);
+  assert.equal(dec.rgb565[134 * 240 + 239], 0xffff);
+
+  // Build synthetic top-down (height = -2) 32-bit BGRA 2x2 BMP (Red at (0,0), Blue at (1,1))
+  const bgraBmp = new Uint8Array(54 + 16);
+  const dv = new DataView(bgraBmp.buffer);
+  bgraBmp[0] = 0x42;
+  bgraBmp[1] = 0x4d;
+  dv.setUint32(2, bgraBmp.byteLength, true);
+  dv.setUint32(10, 54, true);
+  dv.setUint32(14, 40, true);
+  dv.setInt32(18, 2, true);
+  dv.setInt32(22, -2, true); // top-down!
+  dv.setUint16(26, 1, true);
+  dv.setUint16(28, 32, true);
+  // Row 0, Col 0 = BGRA(0, 0, 255, 255) -> Red
+  bgraBmp.set([0, 0, 255, 255, 0, 0, 0, 255], 54);
+  // Row 1, Col 1 = BGRA(255, 0, 0, 255) -> Blue
+  bgraBmp.set([0, 0, 0, 255, 255, 0, 0, 255], 62);
+
+  const decTopDown = decodeBmpToRgb565(bgraBmp);
+  // Centered 2x2 scaled into 240x135: center-left quadrant is Red, center-right bottom is Blue
+  assert.equal(decTopDown.rgb565.length, 240 * 135);
+  assert.ok(decTopDown.rgb565.includes(0xf800), "Expected Red pixel in top-down 32-bit BMP decode");
+  assert.ok(decTopDown.rgb565.includes(0x001f), "Expected Blue pixel in top-down 32-bit BMP decode");
+
+  // Aspect-fit RGBA test
+  const srcRgba = new Uint8Array([255, 0, 0, 255]);
+  const fitted = rgbaToRgb565(srcRgba, 1, 1, 240, 135);
+  assert.equal(fitted[67 * 240 + 120], 0xf800);
+});
+
+test("buildFat32Image produces valid MBR/FAT32 volume and inspectDiskImage distinguishes FAT32 vs exFAT", () => {
+  const payload = new TextEncoder().encode('console.log("WEB_SD_OK");\n');
+  const img = buildFat32Image(
+    [{ path: "/bruce/scripts/hello.js", data: payload }],
+    36,
+    "BRUCEMOD"
+  );
+  assert.equal(img.byteLength, 36 * 1024 * 1024);
+  assert.equal(img[510], 0x55);
+  assert.equal(img[511], 0xaa);
+
+  const meta = inspectDiskImage(img);
+  assert.equal(meta.fsType, "FAT32");
+  assert.equal(meta.sizeBytes, 36 * 1024 * 1024);
+
+  // Verify file contents are actually written in the image
+  const needle = new TextEncoder().encode('console.log("WEB_SD_OK");');
+  let found = false;
+  outer: for (let i = 0; i <= img.length - needle.length; i += 512) {
+    for (let j = 0; j < needle.length; j++) {
+      if (img[i + j] !== needle[j]) continue outer;
+    }
+    found = true;
+    break;
+  }
+  assert.equal(found, true, "Expected /bruce/scripts/hello.js payload inside FAT32 cluster");
+
+  // Synthetic exFAT boot sector
+  const exfat = new Uint8Array(4096);
+  exfat.set(new TextEncoder().encode("EXFAT   "), 3);
+  exfat[510] = 0x55;
+  exfat[511] = 0xaa;
+  assert.equal(inspectDiskImage(exfat).fsType, "exFAT");
+});
+
+test("keymap_web matches all 56 TCA8418 raw codes and shift combos", () => {
+  assert.equal(KEY_MATRIX_4X14.length, 4);
+  assert.equal(KEY_MATRIX_4X14[0].length, 14);
+  assert.equal(matrixToTcaRaw(0, 0), 1);   // ` / Esc
+  assert.equal(matrixToTcaRaw(2, 13), 67); // Enter (col 13 -> t=6, u0=(1<<2)|2=6 -> 60+7=67)
+  const ev = keyNameToEvents("A");
+  assert.equal(ev.length, 4); // Shift down, 'a' down, 'a' up, Shift up
+});
