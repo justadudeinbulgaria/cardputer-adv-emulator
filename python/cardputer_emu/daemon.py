@@ -65,6 +65,8 @@ class SessionDaemon:
         self._lock = threading.Lock()
         self._serial_buf = ""
         self._serial_lines: deque[str] = deque(maxlen=4000)
+        self._serial_seq = 0
+        self._serial_chunks: deque[tuple[int, str]] = deque(maxlen=2000)
         self._text_buf = ""
         self._visible_text: deque[str] = deque(maxlen=250)
         self._crash: CrashReport | None = None
@@ -76,6 +78,8 @@ class SessionDaemon:
         ser_bytes = self.shm.drain_serial_tx()
         if ser_bytes:
             chunk = ser_bytes.decode("utf-8", errors="replace")
+            self._serial_seq += 1
+            self._serial_chunks.append((self._serial_seq, chunk))
             self._serial_buf += chunk
             while "\n" in self._serial_buf:
                 ln, _, rest = self._serial_buf.partition("\n")
@@ -222,6 +226,16 @@ class SessionDaemon:
                     "crashed": self._crash is not None,
                     "crash_info": self._crash.to_dict() if self._crash else None,
                     "lines": self._serial_tail_list(lines),
+                }
+
+            if cmd == "serial_poll":
+                since = int(req.get("since_seq", 0))
+                out_parts = [txt for seq, txt in self._serial_chunks if seq > since]
+                return {
+                    "ok": True,
+                    "next_seq": self._serial_seq,
+                    "data": "".join(out_parts),
+                    "crashed": self._crash is not None,
                 }
 
             if cmd == "diag":

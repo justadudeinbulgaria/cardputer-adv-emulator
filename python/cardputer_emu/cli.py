@@ -95,6 +95,19 @@ def main(argv: list[str] | None = None) -> int:
     p_inj = sub.add_parser("inject")
     p_inj.add_argument("kind")
 
+    p_ui = sub.add_parser("ui", help="Launch interactive Option A Web Workbench UI")
+    p_ui.add_argument("--backend", choices=["qemu", "native", "dummy"], default="qemu")
+    p_ui.add_argument("--profile", choices=["adv", "std"], default="adv")
+    p_ui.add_argument("--firmware-bin", default=None)
+    p_ui.add_argument("--elf", default=None)
+    p_ui.add_argument("--sd", default=None)
+    p_ui.add_argument("--no-sd", action="store_true")
+    p_ui.add_argument("--fresh-flash", action="store_true")
+    p_ui.add_argument("--host", default="127.0.0.1")
+    p_ui.add_argument("--port", type=int, default=8765)
+    p_ui.add_argument("--no-open", action="store_true")
+    p_ui.add_argument("--no-attach", action="store_true")
+
     args, extra = ap.parse_known_args(argv)
     sess = CardputerSession(session_dir=Path(args.session_dir))
 
@@ -161,6 +174,23 @@ def main(argv: list[str] | None = None) -> int:
             kv = _parse_extra_kv(extra)
             print(json.dumps(sess.inject(args.kind, **kv)))
             return 0
+        if args.subcmd == "ui":
+            from cardputer_emu.web_server import run_ui_command
+
+            return run_ui_command(
+                session_dir=Path(args.session_dir),
+                backend=args.backend,
+                profile=args.profile,
+                firmware_bin=args.firmware_bin,
+                elf_path=args.elf,
+                sd_path=args.sd,
+                no_sd=args.no_sd,
+                fresh_flash=args.fresh_flash,
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_open,
+                attach_existing=not args.no_attach,
+            )
     except (CardputerCrashError, CardputerTimeoutError) as exc:
         print(json.dumps(exc.response))
         return 2
