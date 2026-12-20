@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec "$SCRIPT_DIR/.venv/bin/python" -m cardputer_emu.cli "$@"
+if [[ -x "${SCRIPT_DIR}/.venv/bin/python" ]]; then
+    exec "${SCRIPT_DIR}/.venv/bin/python" -m cardputer_emu.cli "$@"
+fi
+export PYTHONPATH="${SCRIPT_DIR}/python${PYTHONPATH:+:${PYTHONPATH}}"
+exec python3 -m cardputer_emu.cli "$@"

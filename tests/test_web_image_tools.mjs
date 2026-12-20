@@ -25,8 +25,14 @@ const FW_ROOT = process.env.BRUCEMOD_FIRMWARE_DIR
     ? path.resolve(EMU_ROOT, "../brucemod-alpha-main")
     : path.resolve(EMU_ROOT, "../brucemod-cardputer-adv");
 
+function resolveMergedBinPath() {
+  const bundled = path.join(EMU_ROOT, "web/dist/Bruce-m5stack-cardputer.bin");
+  if (fs.existsSync(bundled)) return bundled;
+  return path.join(FW_ROOT, "Bruce-m5stack-cardputer.bin");
+}
+
 test("inspectEsp32Bin parses real merged Bruce-m5stack-cardputer.bin and partitions", () => {
-  const mergedPath = path.join(FW_ROOT, "Bruce-m5stack-cardputer.bin");
+  const mergedPath = resolveMergedBinPath();
   const bytes = new Uint8Array(fs.readFileSync(mergedPath));
   const info = inspectEsp32Bin(bytes);
 
@@ -41,7 +47,7 @@ test("inspectEsp32Bin parses real merged Bruce-m5stack-cardputer.bin and partiti
 });
 
 test("inspectEsp32Bin detects QIO-at-0x0 boot trap and assembleFlash8Mb fixes it + pads 8MB", () => {
-  const mergedPath = path.join(FW_ROOT, "Bruce-m5stack-cardputer.bin");
+  const mergedPath = resolveMergedBinPath();
   const mutated = new Uint8Array(fs.readFileSync(mergedPath));
   mutated[2] = 0x00; // QIO header at 0x0 -> causes ESP32-S3 ROM ets_loader.c 78 boot loop!
 
@@ -62,11 +68,13 @@ test("inspectEsp32Bin identifies app-only firmware.bin, wraps at 0x10000, and re
   assert.equal(bad.kind, "invalid");
   assert.ok(bad.error && bad.error.length > 0);
 
-  const appPath = path.join(FW_ROOT, ".pio/build/m5stack-cardputer/firmware.bin");
+  const pioAppPath = path.join(FW_ROOT, ".pio/build/m5stack-cardputer/firmware.bin");
   const bootPath = path.join(EMU_ROOT, "web/assets/boot/bootloader.bin");
   const partPath = path.join(EMU_ROOT, "web/assets/boot/partitions.bin");
 
-  const appBytes = new Uint8Array(fs.readFileSync(appPath));
+  const appBytes = fs.existsSync(pioAppPath)
+    ? new Uint8Array(fs.readFileSync(pioAppPath))
+    : new Uint8Array(fs.readFileSync(resolveMergedBinPath())).subarray(0x10000);
   const bootBytes = new Uint8Array(fs.readFileSync(bootPath));
   const partBytes = new Uint8Array(fs.readFileSync(partPath));
 

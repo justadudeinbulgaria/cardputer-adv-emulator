@@ -32,15 +32,17 @@ def firmware_map_raw_to_physical(keyvalue: int) -> tuple[int, int]:
 
 @pytest.fixture(scope="module")
 def c_lib(tmp_path_factory):
+    import shutil
     out_dir = tmp_path_factory.mktemp("clib")
-    dylib = out_dir / "libcardputer_models.dylib"
+    dylib = out_dir / "libcardputer_models.so"
+    cc_bin = shutil.which("clang") or shutil.which("cc") or "gcc"
     srcs = [
         str(COMMON_DIR / "tca8418_model.c"),
         str(COMMON_DIR / "es8311_model.c"),
         str(COMMON_DIR / "st7789_model.c"),
     ]
     subprocess.run(
-        ["clang", "-std=c17", "-Wall", "-Wextra", "-Werror", "-O2", "-shared", "-fPIC", f"-I{COMMON_DIR}", *srcs, "-o", str(dylib)],
+        [cc_bin, "-std=c17", "-Wall", "-Wextra", "-Werror", "-O2", "-shared", "-fPIC", f"-I{COMMON_DIR}", *srcs, "-o", str(dylib)],
         check=True,
     )
     lib = ctypes.CDLL(str(dylib))

@@ -1,0 +1,91 @@
+name: CI & GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Web Image Tools & Hardware Model Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest and editable package
+        run: |
+          python -m pip install --upgrade pip pytest
+          python -m pip install -e .
+
+      - name: Run client-side ESP32-S3 .bin, FAT32, BMP & 56-key matrix tests
+        run: node --test tests/test_web_image_tools.mjs
+
+      - name: Run pure-C99 peripheral model & daemon/CLI unit tests
+        run: pytest tests/test_models_and_keymap.py tests/test_daemon_and_cli.py -v
+
+      - name: Verify WebAssembly bundles & size budgets (< 95 MB)
+        run: |
+          python -c '
+          from pathlib import Path
+          required = [
+              "web/index.html",
+              "web/coi-serviceworker.js",
+              "web/dist/brucemod.js",
+              "web/dist/brucemod.wasm",
+              "web/dist/qemu-system-xtensa.js",
+              "web/dist/qemu-system-xtensa.wasm",
+              "web/dist/Bruce-m5stack-cardputer.bin",
+              "web/dist/esp32s3-rom/esp32s3_rev0_rom.bin",
+          ]
+          for rel in required:
+              p = Path(rel)
+              assert p.is_file(), f"Missing web asset: {rel}"
+              assert p.stat().st_size < 95 * 1024 * 1024, f"Oversized asset: {rel}"
+          print("All Web Workbench & WASM assets verified.")
+          '
+
+  deploy-pages:
+    name: Deploy Web Workbench & WASM Emulator to GitHub Pages
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload web/ artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
