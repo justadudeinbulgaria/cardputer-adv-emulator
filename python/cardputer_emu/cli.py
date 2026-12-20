@@ -51,9 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     p_start = sub.add_parser("start")
     p_start.add_argument("--backend", choices=["native", "qemu", "dummy"], default="native")
     p_start.add_argument("--profile", choices=["adv", "std"], default="adv")
-    p_start.add_argument("--firmware-bin", default=None)
+    p_start.add_argument("--firmware-bin", "--firmware", dest="firmware_bin", default=None)
     p_start.add_argument("--elf", default=None)
-    p_start.add_argument("--sd", default=None)
+    p_start.add_argument("--sd", "--sd-img", dest="sd", default=None)
     p_start.add_argument("--no-sd", action="store_true")
     p_start.add_argument("--fresh-flash", action="store_true")
     p_start.add_argument("--heap-limit", type=int, default=327680)
@@ -98,9 +98,9 @@ def main(argv: list[str] | None = None) -> int:
     p_ui = sub.add_parser("ui", help="Launch interactive Option A Web Workbench UI")
     p_ui.add_argument("--backend", choices=["qemu", "native", "dummy"], default="qemu")
     p_ui.add_argument("--profile", choices=["adv", "std"], default="adv")
-    p_ui.add_argument("--firmware-bin", default=None)
+    p_ui.add_argument("--firmware-bin", "--firmware", dest="firmware_bin", default=None)
     p_ui.add_argument("--elf", default=None)
-    p_ui.add_argument("--sd", default=None)
+    p_ui.add_argument("--sd", "--sd-img", dest="sd", default=None)
     p_ui.add_argument("--no-sd", action="store_true")
     p_ui.add_argument("--fresh-flash", action="store_true")
     p_ui.add_argument("--host", default="127.0.0.1")
@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     p_ui.add_argument("--no-attach", action="store_true")
 
     args, extra = ap.parse_known_args(argv)
+    if extra and args.subcmd != "inject":
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     sess = CardputerSession(session_dir=Path(args.session_dir))
 
     try:

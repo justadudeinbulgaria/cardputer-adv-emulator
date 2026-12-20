@@ -273,21 +273,32 @@ def test_wasm_preview_boots_in_browser_runs_serial_cli_and_enforces_bin_guardrai
         assert bmp_ok["overlayActive"] is True
         assert bmp_ok["resumeBtnVisible"] is True
 
-        # 3. Verify dropping an ESP32-S3 .bin file in Preview Mode triggers the Hardware Mode guardrail!
+        # 3. Verify dropping an ESP32-S3 .bin file in Preview Mode triggers the Hardware Mode guardrail
+        #    AND safely escapes adversarial XSS filenames (Final Review Issue #2)!
         guardrail_ok = cdp.eval_js(
             """(async () => {
-                const fakeBin = new Uint8Array(256);
+                window.__xss = 0;
+                const fakeBin = new Uint8Array(320);
                 fakeBin[0] = 0xE9;
                 fakeBin[2] = 0x02;
                 fakeBin[3] = 0x3F;
-                const file = new File([fakeBin], "custom_test.bin", { type: "application/octet-stream" });
-                await window.cardputerWorkbench.handleDroppedFiles([file]);
+                fakeBin[12] = 0x09; // ESP32-S3 chip_id 0x0009
+                const dv = new DataView(fakeBin.buffer);
+                dv.setUint32(0x20, 0xABCD5432, true); // esp_app_desc_t magic
+                const xssBinName = 'custom<img src=x onerror="window.__xss=1">.bin';
+                const file = new File([fakeBin], xssBinName, { type: "application/octet-stream" });
+                const xssTxt = new File(["hi"], 'note<img src=x onerror="window.__xss=1">.txt', { type: "text/plain" });
+                await window.cardputerWorkbench.handleDroppedFiles([xssTxt, file]);
+                await new Promise(r => setTimeout(r, 80));
                 const box = document.getElementById("guardrail-alert");
+                const sdList = document.getElementById("sd-files-list");
                 const btn = document.getElementById("btn-guardrail-switch-hw");
                 return {
                     visible: box && box.style.display !== "none",
                     btnText: btn ? btn.textContent : "",
-                    stillPreview: window.cardputerWorkbench.mode === "preview"
+                    stillPreview: window.cardputerWorkbench.mode === "preview",
+                    xssFired: window.__xss,
+                    injectedImgs: (box ? box.querySelectorAll("img").length : 0) + (sdList ? sdList.querySelectorAll("img").length : 0)
                 };
             })()""",
             await_promise=True,
@@ -295,6 +306,7 @@ def test_wasm_preview_boots_in_browser_runs_serial_cli_and_enforces_bin_guardrai
         assert guardrail_ok["visible"] is True
         assert "Switch to Hardware .bin Mode" in guardrail_ok["btnText"]
         assert guardrail_ok["stillPreview"] is True
+        assert guardrail_ok["xssFired"] == 0 and guardrail_ok["injectedImgs"] == 0, f"DOM XSS via dropped filename: {guardrail_ok}"
     finally:
         cdp.close()
         _close_cdp_tab(tab_id)

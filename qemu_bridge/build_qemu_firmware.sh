@@ -32,8 +32,11 @@ cp -f "${SCRIPT_DIR}/qemu_mmio_bridge.h" "${STAGE_DIR}/qemu_mmio_bridge.h"
 cp -f "${SCRIPT_DIR}/qemu_mmio_bridge.cpp" "${STAGE_DIR}/qemu_mmio_bridge.cpp"
 
 TMP_INI="${FW_ROOT}/.pio/platformio.qemu-overlay.ini"
+PIO_QEMU_BUILD_DIR="${OUT_DIR}/pio_build"
+mkdir -p "${PIO_QEMU_BUILD_DIR}"
 cat > "${TMP_INI}" <<EOF
 [platformio]
+build_dir = ${PIO_QEMU_BUILD_DIR}
 extra_configs =
     ${FW_ROOT}/platformio.ini
     ${FW_ROOT}/boards/*.ini
@@ -54,6 +57,11 @@ build_flags =
     -Wl,--wrap=esp_wifi_set_promiscuous
     -Wl,--wrap=esp_wifi_set_promiscuous_rx_cb
     -Wl,--wrap=esp_wifi_80211_tx
+    -Wl,--wrap=_ZN10tft_logger10fillScreenEl
+    -Wl,--wrap=_ZN10tft_logger10drawStringERK6Stringllh
+    -Wl,--wrap=_ZN10tft_logger16drawCentreStringERK6Stringllh
+    -Wl,--wrap=_ZN10tft_logger15drawRightStringERK6Stringllh
+    -Wl,--wrap=_ZN10tft_logger5printERK6String
 EOF
 
 "${PIO_BIN}" run -d "${FW_ROOT}" -c "${TMP_INI}" -e m5stack-cardputer-qemu
@@ -61,8 +69,8 @@ EOF
 if [[ -f "${FW_ROOT}/Bruce-m5stack-cardputer-qemu.bin" ]]; then
     mv -f "${FW_ROOT}/Bruce-m5stack-cardputer-qemu.bin" "${OUT_DIR}/Bruce-m5stack-cardputer-qemu.bin"
 fi
-cp -f "${FW_ROOT}/.pio/build/m5stack-cardputer-qemu/firmware.elf" "${OUT_DIR}/firmware.elf"
-cp -f "${FW_ROOT}/.pio/build/m5stack-cardputer-qemu/firmware.bin" "${OUT_DIR}/firmware.bin"
+cp -f "${PIO_QEMU_BUILD_DIR}/m5stack-cardputer-qemu/firmware.elf" "${OUT_DIR}/firmware.elf"
+cp -f "${PIO_QEMU_BUILD_DIR}/m5stack-cardputer-qemu/firmware.bin" "${OUT_DIR}/firmware.bin"
 rm -f "${TMP_INI}"
 
 echo "Built out-of-tree QEMU bridge image -> ${OUT_DIR}/Bruce-m5stack-cardputer-qemu.bin"

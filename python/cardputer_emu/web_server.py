@@ -176,7 +176,8 @@ class WebWorkbenchServer:
 
     def _ensure_session_started(self) -> None:
         with self._session_lock:
-            if self.attach_existing and self.session.sock_path.exists():
+            explicit_override = bool(self.firmware_bin or self.sd_path or self.fresh_flash or self.no_sd)
+            if self.attach_existing and not explicit_override and self.session.sock_path.exists():
                 try:
                     st = self.session.status()
                     self.backend = st.get("backend", self.backend)
@@ -262,11 +263,37 @@ class WebWorkbenchServer:
             raise ValueError("Invalid SD relative path")
         with self._session_lock:
             sd_dir = Path(self.sd_path) if (self.sd_path and Path(self.sd_path).is_dir()) else (self.session_dir / "native_sd")
-            target = (sd_dir / clean).resolve()
-            if not str(target).startswith(str(sd_dir.resolve())):
+            sd_root = sd_dir.resolve()
+            target = (sd_root / clean).resolve()
+            if not target.is_relative_to(sd_root):
                 raise ValueError("SD path escapes SD root")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
+
+            if self.backend == "qemu":
+                from cardputer_emu.flash import build_fat32_sd_image
+
+                staged_img = self.session_dir / "web_staged_sd_64mb.img"
+                build_fat32_sd_image(staged_img, size_mb=64, seed_dir=sd_root)
+                self.sd_path = str(staged_img)
+                self.no_sd = False
+                if self.shm is not None:
+                    try:
+                        self.shm.close()
+                    except Exception:
+                        pass
+                    self.shm = None
+                self.session.start(
+                    backend="qemu",
+                    profile=self.profile,
+                    firmware_bin=self.firmware_bin,
+                    elf_path=self.elf_path,
+                    sd_path=self.sd_path,
+                    no_sd=False,
+                    fresh_flash=False,
+                    startup_timeout_s=30.0,
+                )
+                self._open_shm()
             return {"ok": True, "path": "/" + clean, "bytes": len(payload)}
 
     def read_frame_packet(self) -> tuple[int, bytes] | None:
@@ -319,7 +346,32 @@ class WebWorkbenchServer:
                     self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
             def _check_origin(self) -> bool:
+                # 1. Host header validation against DNS-rebinding attacks
+                host_hdr = (self.headers.get("Host") or "").strip()
+                if host_hdr:
+                    parsed_host = urllib.parse.urlparse(f"http://{host_hdr}").hostname or ""
+                    allowed_hosts = {"127.0.0.1", "localhost", "::1", outer.host}
+                    if parsed_host not in allowed_hosts:
+                        body = json.dumps({"ok": False, "error": "Forbidden Host"}).encode("utf-8")
+                        self.send_response(HTTPStatus.FORBIDDEN)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return False
+
                 origin = self.headers.get("Origin")
+                sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                # 2. Reject cross-site browser requests that stripped Origin
+                if sec_fetch_site == "cross-site" and not origin:
+                    body = json.dumps({"ok": False, "error": "Forbidden cross-site request"}).encode("utf-8")
+                    self.send_response(HTTPStatus.FORBIDDEN)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return False
+
                 if not _is_allowed_origin(origin):
                     body = json.dumps({"ok": False, "error": "Forbidden Origin"}).encode("utf-8")
                     self.send_response(HTTPStatus.FORBIDDEN)
@@ -377,7 +429,7 @@ class WebWorkbenchServer:
                     self._send_json(403, {"ok": False, "error": "Invalid path"})
                     return
                 fpath = (outer.web_dir / safe_rel).resolve()
-                if not str(fpath).startswith(str(outer.web_dir.resolve())) or not fpath.is_file():
+                if not fpath.is_relative_to(outer.web_dir.resolve()) or not fpath.is_file():
                     # Also allow serving default Bruce-m5stack-cardputer.bin fallback if web/dist copy isn't created yet
                     if safe_rel == "dist/Bruce-m5stack-cardputer.bin":
                         from cardputer_emu.backends.qemu import repo_root
@@ -439,6 +491,8 @@ class WebWorkbenchServer:
                         self._send_json(200, res)
                         return
                     self._send_json(404, {"ok": False, "error": "Unknown endpoint"})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
 

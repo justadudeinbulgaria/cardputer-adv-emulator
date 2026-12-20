@@ -25,12 +25,13 @@ def build_flash_8mb(
     source_bin: str | Path,
     out_flash: str | Path,
     littlefs_bin: str | Path | None = None,
+    fix_qio_boot_trap: bool = True,
 ) -> Path:
     """Build an 8 MB (0x800000) QIO flash image padded with 0xFF.
 
     Accepts either:
       - A merged flash image starting at offset 0x00000 (detected via 0xAA 0x50 partition magic at 0x8000)
-      - An application-only PlatformIO `firmware.bin` (assembling sibling `bootloader.bin` @ 0x0,
+      - An application-only PlatformIO `firmware.bin` (assembling sibling or bundled `bootloader.bin` @ 0x0,
         `partitions.bin` @ 0x8000, `boot_app0.bin` @ 0xE000, and `firmware.bin` @ 0x10000).
     """
     src = Path(source_bin)
@@ -40,6 +41,8 @@ def build_flash_8mb(
     out.parent.mkdir(parents=True, exist_ok=True)
 
     data = src.read_bytes()
+    if len(data) < 32 or data[0] != 0xE9:
+        raise ValueError(f"Invalid ESP32-S3 binary {src.name} (expected 0xE9 magic byte)")
     if len(data) > FLASH_8MB_BYTES:
         raise ValueError(f"Source binary ({len(data)} bytes) exceeds 8 MB flash size")
 
@@ -49,8 +52,13 @@ def build_flash_8mb(
     if is_merged:
         image[0 : len(data)] = data
     else:
+        bundled_boot_dir = Path(__file__).resolve().parents[2] / "web" / "assets" / "boot"
         bootloader = src.parent / "bootloader.bin"
+        if not bootloader.exists():
+            bootloader = bundled_boot_dir / "bootloader.bin"
         partitions = src.parent / "partitions.bin"
+        if not partitions.exists():
+            partitions = bundled_boot_dir / "partitions.bin"
         if bootloader.exists():
             b_bytes = bootloader.read_bytes()
             image[0x0000 : 0x0000 + len(b_bytes)] = b_bytes
@@ -64,6 +72,10 @@ def build_flash_8mb(
         if 0x10000 + len(data) > FLASH_8MB_BYTES:
             raise ValueError(f"App binary ({len(data)} bytes) overflows 8 MB flash @ 0x10000")
         image[0x10000 : 0x10000 + len(data)] = data
+
+    # ESP32-S3 1st-stage ROM requires DIO (0x02) at offset 0x0002; 0x00 (QIO) triggers ets_loader.c 78 boot loop
+    if fix_qio_boot_trap and image[0] == 0xE9 and image[2] == 0x00:
+        image[2] = 0x02
 
     if littlefs_bin is not None:
         lfs = Path(littlefs_bin)

@@ -131,15 +131,66 @@ test("encodeRgb565ToBmp and decodeBmpToRgb565 round-trip 240x135 RGB565 and hand
   bgraBmp.set([0, 0, 0, 255, 255, 0, 0, 255], 62);
 
   const decTopDown = decodeBmpToRgb565(bgraBmp);
-  // Centered 2x2 scaled into 240x135: center-left quadrant is Red, center-right bottom is Blue
+  // Centered 2x2 scaled into 240x135 (135x135 @ offX=52..187, offY=0..134):
+  // Top-left quadrant (y=20, x=80) MUST be Red (0xf800) and bottom-right quadrant (y=110, x=160) MUST be Blue (0x001f)!
   assert.equal(decTopDown.rgb565.length, 240 * 135);
-  assert.ok(decTopDown.rgb565.includes(0xf800), "Expected Red pixel in top-down 32-bit BMP decode");
-  assert.ok(decTopDown.rgb565.includes(0x001f), "Expected Blue pixel in top-down 32-bit BMP decode");
+  assert.equal(decTopDown.rgb565[20 * 240 + 80], 0xf800, "Top-down Row 0 Col 0 must land in top-left quadrant");
+  assert.equal(decTopDown.rgb565[110 * 240 + 160], 0x001f, "Top-down Row 1 Col 1 must land in bottom-right quadrant");
+
+  // 32-bit BI_RGB (compression=0, Windows BGRX where byte 3 is 0x00) MUST NOT decode pitch-black!
+  const bgrxBmp = new Uint8Array(bgraBmp);
+  bgrxBmp[54 + 3] = 0x00;
+  bgrxBmp[54 + 7] = 0x00;
+  bgrxBmp[62 + 3] = 0x00;
+  bgrxBmp[62 + 7] = 0x00;
+  const decBgrx = decodeBmpToRgb565(bgrxBmp);
+  assert.equal(decBgrx.rgb565[20 * 240 + 80], 0xf800, "32-bit BI_RGB BGRX (alpha=0) must decode opaque Red");
+  assert.equal(decBgrx.rgb565[110 * 240 + 160], 0x001f, "32-bit BI_RGB BGRX (alpha=0) must decode opaque Blue");
+
+  // 16-bit BI_RGB (compression=0 -> 1-5-5-5 RGB555: pure Red = 0x7C00)
+  const bmp555 = new Uint8Array(54 + 4);
+  const dv555 = new DataView(bmp555.buffer);
+  bmp555[0] = 0x42;
+  bmp555[1] = 0x4d;
+  dv555.setUint32(2, bmp555.byteLength, true);
+  dv555.setUint32(10, 54, true);
+  dv555.setUint32(14, 40, true);
+  dv555.setInt32(18, 1, true);
+  dv555.setInt32(22, 1, true);
+  dv555.setUint16(26, 1, true);
+  dv555.setUint16(28, 16, true);
+  dv555.setUint32(30, 0, true);
+  dv555.setUint16(54, 0x7c00, true);
+  const dec555 = decodeBmpToRgb565(bmp555);
+  assert.equal(dec555.rgb565[67 * 240 + 120], 0xf800, "16-bit BI_RGB 0x7C00 must decode as Red");
+
+  // Reject maliciously huge BMP dimensions (> 4096)
+  const hugeBmp = new Uint8Array(54);
+  hugeBmp[0] = 0x42;
+  hugeBmp[1] = 0x4d;
+  const dvHuge = new DataView(hugeBmp.buffer);
+  dvHuge.setInt32(18, 10000, true);
+  dvHuge.setInt32(22, 10000, true);
+  dvHuge.setUint16(28, 24, true);
+  assert.throws(() => decodeBmpToRgb565(hugeBmp), /dimension/i);
 
   // Aspect-fit RGBA test
   const srcRgba = new Uint8Array([255, 0, 0, 255]);
   const fitted = rgbaToRgb565(srcRgba, 1, 1, 240, 135);
   assert.equal(fitted[67 * 240 + 120], 0xf800);
+});
+
+test("inspectEsp32Bin rejects bare bootloader.bin and non-ESP32-S3 chip_id binaries", () => {
+  const bootPath = path.join(EMU_ROOT, "web/assets/boot/bootloader.bin");
+  const bootBytes = new Uint8Array(fs.readFileSync(bootPath));
+  const bootInfo = inspectEsp32Bin(bootBytes);
+  assert.equal(bootInfo.valid, false, "Bare 2nd-stage bootloader.bin must not be accepted as an app0 image");
+
+  const appSlice = new Uint8Array(fs.readFileSync(resolveMergedBinPath())).subarray(0x10000, 0x10400).slice();
+  appSlice[12] = 0x05;
+  appSlice[13] = 0x00;
+  const c3Info = inspectEsp32Bin(appSlice);
+  assert.equal(c3Info.valid, false, "ESP32-C3 (chip_id 0x0005) binary must be rejected by ESP32-S3 emulator");
 });
 
 test("buildFat32Image produces valid MBR/FAT32 volume and inspectDiskImage distinguishes FAT32 vs exFAT", () => {

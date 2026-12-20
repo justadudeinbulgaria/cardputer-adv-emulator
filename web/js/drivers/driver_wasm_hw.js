@@ -15,6 +15,7 @@ export class WasmHwDriver extends EmulatorDriver {
     this.currentFlash8Mb = null;
     this.currentFlashName = "Bruce-m5stack-cardputer.bin";
     this.currentSdImg = null;
+    this.stagedFiles = [];
   }
 
   async start() {
@@ -27,7 +28,7 @@ export class WasmHwDriver extends EmulatorDriver {
           state: "isolating",
           detail: "Enabling SharedArrayBuffer via Service Worker (reloading)...",
         });
-        await window.ensureCrossOriginIsolated();
+        await window.ensureCrossOriginIsolated("hw");
         return;
       }
       this.onStatus({
@@ -121,6 +122,14 @@ export class WasmHwDriver extends EmulatorDriver {
 
   async loadSdImage(sdUint8) {
     this.currentSdImg = sdUint8;
+    if (this.currentFlash8Mb) {
+      await this._spawnAndBoot();
+    }
+  }
+
+  async writeSdFile(path, uint8) {
+    this.stagedFiles.push({ path, data: uint8 });
+    this.currentSdImg = buildFat32Image(this.stagedFiles, 64, "BRUCEMOD");
     if (this.currentFlash8Mb) {
       await this._spawnAndBoot();
     }

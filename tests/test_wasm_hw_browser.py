@@ -165,3 +165,67 @@ def test_wasm_hw_mode_inspects_and_boots_esp32s3_bin_in_browser():
         cdp.close()
         _close_cdp_tab(tab_id)
         httpd.shutdown()
+
+
+def test_coi_serviceworker_reloads_plain_static_server_into_hw_mode():
+    """Regression test for Final Review Issue #5:
+    On a plain static server WITHOUT server-side COOP/COEP headers (simulating GitHub Pages),
+    opening /index.html starts in Preview Mode (crossOriginIsolated === false), and clicking
+    #btn-mode-hw registers coi-serviceworker.js, reloads with ?mode=hw, and lands in Hardware .bin Mode
+    with window.crossOriginIsolated === true!
+    """
+    from test_wasm_preview_browser import _start_static_web_server
+
+    httpd, port = _start_static_web_server()
+    cdp, tab_id = _open_cdp_tab(f"http://127.0.0.1:{port}/index.html")
+    try:
+        deadline0 = time.monotonic() + 10.0
+        init = None
+        while time.monotonic() < deadline0:
+            init = cdp.eval_js(
+                """(() => {
+                    const app = window.cardputerWorkbench;
+                    if (!app || !app.driver) return null;
+                    return { mode: app.mode, coi: window.crossOriginIsolated };
+                })()""",
+                await_promise=False,
+            )
+            if init and init.get("mode") == "preview":
+                break
+            time.sleep(0.2)
+        assert init is not None and init["mode"] == "preview"
+        assert init["coi"] is False
+
+        # Click "ESP32-S3 Hardware .bin Emulator" -> triggers coi-serviceworker registration & page reload
+        cdp.eval_js("document.getElementById('btn-mode-hw').click()", await_promise=False)
+
+        deadline1 = time.monotonic() + 12.0
+        after = None
+        while time.monotonic() < deadline1:
+            try:
+                after = cdp.eval_js(
+                    """(() => {
+                        const app = window.cardputerWorkbench;
+                        if (!app || !app.driver) return null;
+                        return {
+                            mode: app.mode,
+                            coi: window.crossOriginIsolated,
+                            running: Boolean(app.driver.running),
+                            href: window.location.href
+                        };
+                    })()""",
+                    await_promise=False,
+                )
+                if after and after.get("coi") is True and after.get("mode") == "hw" and after.get("running") is True:
+                    break
+            except Exception:
+                # Expected transiently across page reload
+                pass
+            time.sleep(0.25)
+        assert after is not None and after["coi"] is True and after["mode"] == "hw" and after["running"] is True, (
+            f"Expected COI reload to land directly in running Hardware .bin Mode, got {after}"
+        )
+    finally:
+        cdp.close()
+        _close_cdp_tab(tab_id)
+        httpd.shutdown()

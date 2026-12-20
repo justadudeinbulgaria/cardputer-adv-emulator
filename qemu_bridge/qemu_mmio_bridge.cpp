@@ -3,6 +3,7 @@
 #include "qemu_mmio_bridge.h"
 
 #include <Arduino.h>
+#include <tftLogger.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
@@ -277,6 +278,38 @@ esp_err_t __wrap_esp_wifi_80211_tx(wifi_interface_t ifx, const void *buffer, int
         qemu_bridge_emit_radio_tx(kRadioWifiFrame, static_cast<const uint8_t *>(buffer), capped);
     }
     return ESP_OK;
+}
+
+/* ==================== Linker --wrap Out-of-Tree tft_logger Text Hooks ==================== */
+
+void __real__ZN10tft_logger10fillScreenEl(tft_logger *self, int32_t color);
+void __wrap__ZN10tft_logger10fillScreenEl(tft_logger *self, int32_t color) {
+    qemu_bridge_log_clear();
+    __real__ZN10tft_logger10fillScreenEl(self, color);
+}
+
+int16_t __real__ZN10tft_logger10drawStringERK6Stringllh(tft_logger *self, const String &s, int32_t x, int32_t y, uint8_t font);
+int16_t __wrap__ZN10tft_logger10drawStringERK6Stringllh(tft_logger *self, const String &s, int32_t x, int32_t y, uint8_t font) {
+    qemu_bridge_log_text(s.c_str(), x, y, self ? self->getTextSize() : 1);
+    return __real__ZN10tft_logger10drawStringERK6Stringllh(self, s, x, y, font);
+}
+
+int16_t __real__ZN10tft_logger16drawCentreStringERK6Stringllh(tft_logger *self, const String &s, int32_t x, int32_t y, uint8_t font);
+int16_t __wrap__ZN10tft_logger16drawCentreStringERK6Stringllh(tft_logger *self, const String &s, int32_t x, int32_t y, uint8_t font) {
+    qemu_bridge_log_text(s.c_str(), x, y, self ? self->getTextSize() : 1);
+    return __real__ZN10tft_logger16drawCentreStringERK6Stringllh(self, s, x, y, font);
+}
+
+int16_t __real__ZN10tft_logger15drawRightStringERK6Stringllh(tft_logger *self, const String &s, int32_t x, int32_t y, uint8_t font);
+int16_t __wrap__ZN10tft_logger15drawRightStringERK6Stringllh(tft_logger *self, const String &s, int32_t x, int32_t y, uint8_t font) {
+    qemu_bridge_log_text(s.c_str(), x, y, self ? self->getTextSize() : 1);
+    return __real__ZN10tft_logger15drawRightStringERK6Stringllh(self, s, x, y, font);
+}
+
+size_t __real__ZN10tft_logger5printERK6String(tft_logger *self, const String &s);
+size_t __wrap__ZN10tft_logger5printERK6String(tft_logger *self, const String &s) {
+    qemu_bridge_log_text(s.c_str(), self ? self->getCursorX() : 0, self ? self->getCursorY() : 0, self ? self->getTextSize() : 1);
+    return __real__ZN10tft_logger5printERK6String(self, s);
 }
 
 } // extern "C"

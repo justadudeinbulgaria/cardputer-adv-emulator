@@ -105,6 +105,18 @@ export function inspectEsp32Bin(input) {
     };
   }
 
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const chipId = dv.getUint16(12, true);
+  if (chipId !== 0x0009) {
+    return {
+      valid: false,
+      kind: "invalid",
+      error: `Unsupported ESP chip_id 0x${chipId.toString(16).padStart(4, "0")} (Cardputer ADV requires ESP32-S3 chip_id 0x0009).`,
+      flashModeByte: -1,
+      qioBootTrap: false,
+    };
+  }
+
   const flashModeByte = bytes[2];
   const sizeFreqByte = bytes[3];
   const flashModeName = FLASH_MODES[flashModeByte] || `0x${flashModeByte.toString(16)}`;
@@ -134,6 +146,16 @@ export function inspectEsp32Bin(input) {
   }
 
   const appDesc = parseAppDescAt(bytes, 0x0) || undefined;
+  if (!appDesc) {
+    return {
+      valid: false,
+      kind: "invalid",
+      error:
+        "Binary lacks partition table @ 0x8000 (merged 0x0 image) and lacks esp_app_desc_t magic 0xABCD5432 @ 0x20 (bare bootloader or non-app image).",
+      flashModeByte,
+      qioBootTrap: false,
+    };
+  }
   return {
     valid: true,
     kind: "app",

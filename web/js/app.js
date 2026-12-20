@@ -85,6 +85,8 @@ class WorkbenchApp {
       filePicker: document.getElementById("file-picker"),
       guardrail: document.getElementById("guardrail-alert"),
       qioWarn: document.getElementById("qio-trap-warning"),
+      qioWarnText: document.getElementById("qio-trap-text"),
+      chkFixQio: document.getElementById("chk-fix-qio"),
       btnLoadDefaultBin: document.getElementById("btn-load-default-bin"),
       btnClearOverlay: document.getElementById("btn-clear-preview-overlay"),
       sdFilesList: document.getElementById("sd-files-list"),
@@ -231,6 +233,9 @@ class WorkbenchApp {
 
     this.chassis.renderBootSplash(isHw ? "STARTING ESP32-S3 HARDWARE MODE..." : "STARTING 60 FPS WASM PREVIEW...");
     await this.driver.start();
+    if (!this.driver || !this.driver.running) {
+      return;
+    }
 
     if (pendingFirmware && isHw) {
       await this._bootFirmwareInHwMode(pendingFirmware.bytes, pendingFirmware.name);
@@ -322,8 +327,9 @@ class WorkbenchApp {
 
     if (info.qioBootTrap) {
       this.els.qioWarn.style.display = "block";
-      this.els.qioWarn.textContent =
-        "Detected QIO (0x00) at offset 0x0002 — ESP32-S3 1st-stage ROM requires DIO (0x02) and would boot-loop (ets_loader.c 78). Auto-patched byte[2] -> 0x02 DIO for boot.";
+      const targetEl = this.els.qioWarnText || this.els.qioWarn;
+      targetEl.textContent =
+        "Detected QIO (0x00) at offset 0x0002 — ESP32-S3 1st-stage ROM requires DIO (0x02) and would boot-loop (ets_loader.c 78).";
     } else {
       this.els.qioWarn.style.display = "none";
     }
@@ -336,93 +342,106 @@ class WorkbenchApp {
       this._appendSerial(`[ERROR] Rejected ${name}: ${info.error}\n`);
       return;
     }
+    const shouldFixQio = this.els.chkFixQio ? Boolean(this.els.chkFixQio.checked) : true;
     const flash8Mb = assembleFlash8Mb(bytes, {
       bootloaderBin: this.bootAssets.bootloaderBin,
       partitionsBin: this.bootAssets.partitionsBin,
-      fixQioBootTrap: true,
+      fixQioBootTrap: shouldFixQio,
     });
     this.previewOverlayActive = false;
     this.els.btnClearOverlay.style.display = "none";
-    await this.driver.loadFirmwareBin(flash8Mb, name, bytes);
+    await this.driver.loadFirmwareBin(flash8Mb, name);
   }
 
   async handleDroppedFiles(fileList) {
     for (const file of Array.from(fileList)) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const low = file.name.toLowerCase();
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const low = file.name.toLowerCase();
 
-      // 1. Bitmap / Screen Images (.bmp, .png, .jpg, .jpeg) -> render on 240x135 RGB565 TFT + save to /bruce/captures/
-      if (
-        low.endsWith(".bmp") ||
-        low.endsWith(".png") ||
-        low.endsWith(".jpg") ||
-        low.endsWith(".jpeg")
-      ) {
-        const rgb565 = await decodeBrowserImageToRgb565(file, bytes);
-        this.previewOverlayActive = true;
-        this.els.btnClearOverlay.style.display = "inline-block";
-        this.chassis.renderRgb565(rgb565);
+        // 1. Bitmap / Screen Images (.bmp, .png, .jpg, .jpeg) -> render on 240x135 RGB565 TFT + save to /bruce/captures/
+        if (
+          low.endsWith(".bmp") ||
+          low.endsWith(".png") ||
+          low.endsWith(".jpg") ||
+          low.endsWith(".jpeg")
+        ) {
+          const rgb565 = await decodeBrowserImageToRgb565(file, bytes);
+          this.previewOverlayActive = true;
+          this.els.btnClearOverlay.style.display = "inline-block";
+          this.chassis.renderRgb565(rgb565);
 
-        const stem = file.name.replace(/\.[^.]+$/, "");
-        const bmpOut = encodeRgb565ToBmp(rgb565, CARDPUTER_WIDTH, CARDPUTER_HEIGHT);
-        const sdDest = `/bruce/captures/${stem}.bmp`;
-        this.stagedSdFiles.push({ path: sdDest, data: bmpOut });
-        await this.driver?.writeSdFile(sdDest, bmpOut);
-        this._renderStagedSdList(`Rendered ${file.name} (240x135 RGB565) & staged ${sdDest}`);
-        continue;
-      }
-
-      // 2. Raw MicroSD Disk Image (.img)
-      if (low.endsWith(".img")) {
-        const diskInfo = inspectDiskImage(bytes);
-        this._renderStagedSdList(
-          `Mounted disk image ${file.name} (${(diskInfo.sizeBytes / 1048576).toFixed(1)} MB, FS: ${diskInfo.fsType})`
-        );
-        await this.driver?.loadSdImage(bytes, file.name);
-        continue;
-      }
-
-      // 3. ESP32-S3 Firmware Flash Image (.bin)
-      if (low.endsWith(".bin")) {
-        const info = inspectEsp32Bin(bytes);
-        this._populateBinMetadata(file.name, info);
-        if (!info.valid) {
-          this.els.guardrail.style.display = "block";
-          this.els.guardrail.textContent = `Invalid ESP32-S3 .bin (${file.name}): ${info.error}`;
+          const stem = file.name.replace(/\.[^.]+$/, "");
+          const bmpOut = encodeRgb565ToBmp(rgb565, CARDPUTER_WIDTH, CARDPUTER_HEIGHT);
+          const sdDest = `/bruce/captures/${stem}.bmp`;
+          this.stagedSdFiles.push({ path: sdDest, data: bmpOut });
+          await this.driver?.writeSdFile(sdDest, bmpOut);
+          this._renderStagedSdList(`Rendered ${file.name} (240x135 RGB565) & staged ${sdDest}`);
           continue;
         }
-        // ANTI-GOAL GUARDRAIL: Never pretend brucemod.wasm executes an uploaded .bin!
-        if (this.mode !== "hw") {
-          this.els.guardrail.style.display = "block";
-          this.els.guardrail.innerHTML = "";
-          const msg = document.createElement("div");
-          msg.style.marginBottom = "8px";
-          msg.innerHTML = `<strong>Hardware .bin Detected (<code>${file.name}</code>):</strong> Quick Browser Preview runs the precompiled WASM playground and never fakes executing raw Xtensa <code>.bin</code> binaries.`;
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn btn-primary-hw";
-          btn.id = "btn-guardrail-switch-hw";
-          btn.textContent = `Switch to Hardware .bin Mode & Boot ${file.name}`;
-          btn.addEventListener("click", () => {
-            this.switchMode("hw", { bytes, name: file.name });
-          });
-          this.els.guardrail.appendChild(msg);
-          this.els.guardrail.appendChild(btn);
+
+        // 2. Raw MicroSD Disk Image (.img)
+        if (low.endsWith(".img")) {
+          const diskInfo = inspectDiskImage(bytes);
+          this._renderStagedSdList(
+            `Mounted disk image ${file.name} (${(diskInfo.sizeBytes / 1048576).toFixed(1)} MB, FS: ${diskInfo.fsType})`
+          );
+          await this.driver?.loadSdImage(bytes, file.name);
           continue;
         }
-        await this._bootFirmwareInHwMode(bytes, file.name);
-        continue;
-      }
 
-      // 4. Loose /bruce/* SD files (.js, .pcap, .ir, .sub, .txt, .conf, .json)
-      const dest = routeSdPath(file.name);
-      this.stagedSdFiles.push({ path: dest, data: bytes });
-      await this.driver?.writeSdFile(dest, bytes);
-      if (this.mode === "hw" && this.driver && !this.localDaemonAvailable) {
-        const fatImg = buildFat32Image(this.stagedSdFiles, 64, "BRUCEMOD");
-        await this.driver.loadSdImage(fatImg, "brucemod_sd.img");
+        // 3. ESP32-S3 Firmware Flash Image (.bin)
+        if (low.endsWith(".bin")) {
+          const info = inspectEsp32Bin(bytes);
+          this._populateBinMetadata(file.name, info);
+          if (!info.valid) {
+            this.els.guardrail.style.display = "block";
+            this.els.guardrail.textContent = `Invalid ESP32-S3 .bin (${file.name}): ${info.error}`;
+            continue;
+          }
+          // ANTI-GOAL GUARDRAIL: Never pretend brucemod.wasm executes an uploaded .bin!
+          if (this.mode !== "hw") {
+            this.els.guardrail.style.display = "block";
+            this.els.guardrail.textContent = "";
+            const msg = document.createElement("div");
+            msg.style.marginBottom = "8px";
+            const strong = document.createElement("strong");
+            strong.append("Hardware .bin Detected (");
+            const codeName = document.createElement("code");
+            codeName.textContent = file.name;
+            strong.appendChild(codeName);
+            strong.append("): ");
+            msg.appendChild(strong);
+            msg.append(
+              "Quick Browser Preview runs the precompiled WASM playground and never fakes executing raw Xtensa .bin binaries."
+            );
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-primary-hw";
+            btn.id = "btn-guardrail-switch-hw";
+            btn.textContent = `Switch to Hardware .bin Mode & Boot ${file.name}`;
+            btn.addEventListener("click", () => {
+              this.switchMode("hw", { bytes, name: file.name });
+            });
+            this.els.guardrail.appendChild(msg);
+            this.els.guardrail.appendChild(btn);
+            continue;
+          }
+          await this._bootFirmwareInHwMode(bytes, file.name);
+          continue;
+        }
+
+        // 4. Loose /bruce/* SD files (.js, .pcap, .ir, .sub, .txt, .conf, .json)
+        const dest = routeSdPath(file.name);
+        this.stagedSdFiles.push({ path: dest, data: bytes });
+        await this.driver?.writeSdFile(dest, bytes);
+        this._renderStagedSdList(`Added ${dest} (${bytes.length} B)`);
+      } catch (err) {
+        const msg = err?.message || String(err);
+        this.els.guardrail.style.display = "block";
+        this.els.guardrail.textContent = `Failed loading ${file.name}: ${msg}`;
+        this._appendSerial(`[ERROR] ${file.name}: ${msg}\n`);
       }
-      this._renderStagedSdList(`Added ${dest} (${bytes.length} B)`);
     }
   }
 
@@ -431,7 +450,12 @@ class WorkbenchApp {
     for (const f of this.stagedSdFiles.slice(-8)) {
       lines.push(`• ${f.path} (${f.data.length} B)`);
     }
-    this.els.sdFilesList.innerHTML = lines.map((l) => `<div>${l}</div>`).join("");
+    this.els.sdFilesList.textContent = "";
+    for (const l of lines) {
+      const row = document.createElement("div");
+      row.textContent = l;
+      this.els.sdFilesList.appendChild(row);
+    }
   }
 
   _bindUi() {

@@ -174,6 +174,117 @@ def test_websocket_streams_rgb565_frames_keys_and_serial_on_native(tmp_path):
             ws.close()
 
 
+def test_web_server_blocks_host_dns_rebinding_and_cli_accepts_firmware_sd_img_aliases(tmp_path):
+    """Regression test for Final Review Issues #9 and #12:
+    1. Requests without Origin but with untrusted Host header (DNS rebinding) or Sec-Fetch-Site: cross-site return 403.
+    2. CLI accepts --firmware and --sd-img aliases on `ui`/`start` and rejects unknown flags on non-inject commands.
+    """
+    import pytest
+    from cardputer_emu import cli
+
+    with WebWorkbenchServer(
+        session_dir=tmp_path / "ui_rebind",
+        backend="dummy",
+        host="127.0.0.1",
+        port=0,
+    ) as srv:
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5.0)
+        conn.putrequest("GET", "/api/status", skip_host=True)
+        conn.putheader("Host", f"evil.rebind.example:{srv.port}")
+        conn.endheaders()
+        res_rebind = conn.getresponse()
+        res_rebind.read()
+        assert res_rebind.status == 403, f"Expected 403 for DNS-rebinding Host header, got {res_rebind.status}"
+
+        conn.request("GET", "/api/status", headers={"Sec-Fetch-Site": "cross-site"})
+        res_sfs = conn.getresponse()
+        res_sfs.read()
+        assert res_sfs.status == 403, f"Expected 403 for Sec-Fetch-Site: cross-site without whitelisted Origin"
+        conn.close()
+
+    # CLI must reject unknown flags on `ui` (rather than silently swallowing via parse_known_args)
+    with pytest.raises(SystemExit):
+        cli.main(["--session-dir", str(tmp_path / "cli_bad"), "ui", "--unknown-bogus-flag"])
+
+    # CLI must accept `--firmware` and `--sd-img` aliases on `start`
+    sd_img = tmp_path / "cli_alias_sd.img"
+    rc = cli.main(
+        [
+            "--session-dir",
+            str(tmp_path / "cli_ok"),
+            "start",
+            "--backend",
+            "dummy",
+            "--firmware",
+            str(REPO_ROOT / "Bruce-m5stack-cardputer.bin"),
+            "--sd-img",
+            str(sd_img),
+        ]
+    )
+    assert rc == 0
+    cli.main(["--session-dir", str(tmp_path / "cli_ok"), "stop"])
+
+
+def test_local_ui_boots_app_only_and_qio_trap_bins_and_mounts_qemu_sd_files(tmp_path):
+    """Regression test for Final Review Issues #1 and #8:
+    1. Isolated app-only 0x10000 .bin (with no sibling bootloader.bin) boots to non-black ST7789 pixels via /api/load-firmware.
+    2. QIO-at-0x0 (byte[2]==0x00) merged .bin is auto-patched to 0x02 DIO by build_flash_8mb and boots in QEMU.
+    3. POST /api/sd-file on qemu backend updates QEMU's mounted FAT32 SD volume.
+    """
+    merged = bytearray((REPO_ROOT / "Bruce-m5stack-cardputer.bin").read_bytes())
+    app_only_slice = bytes(merged[0x10000:])
+    qio_trapped = bytearray(merged)
+    qio_trapped[2] = 0x00  # Would cause ESP32-S3 ROM ets_loader.c 78 boot loop if unpatched!
+
+    with WebWorkbenchServer(
+        session_dir=tmp_path / "ui_qemu_bins",
+        backend="dummy",
+        host="127.0.0.1",
+        port=0,
+    ) as srv:
+        for label, payload in [("app_only.bin", app_only_slice), ("qio_trapped.bin", bytes(qio_trapped))]:
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=35.0)
+            conn.request(
+                "POST",
+                f"/api/load-firmware?name={label}",
+                body=payload,
+                headers={"Origin": f"http://127.0.0.1:{srv.port}", "Content-Type": "application/octet-stream"},
+            )
+            res = conn.getresponse()
+            data = json.loads(res.read().decode("utf-8"))
+            conn.close()
+            assert res.status == 200 and data["ok"] is True, f"Failed loading {label}: {data}"
+
+            ws, code = _ws_connect("127.0.0.1", srv.port, "/ws", origin=f"http://127.0.0.1:{srv.port}")
+            assert code == 101
+            try:
+                got_pixels = False
+                deadline = time.monotonic() + 25.0
+                while time.monotonic() < deadline and not got_pixels:
+                    opcode, pkt = _ws_recv_frame(ws, timeout=5.0)
+                    if opcode == 0x02 and len(pkt) == 64809 and any(b != 0 for b in pkt[9:]):
+                        got_pixels = True
+                assert got_pixels, f"{label} did not render non-black ST7789 pixels in local QEMU!"
+            finally:
+                ws.close()
+
+        # POST /api/sd-file on live qemu backend must rebuild & attach FAT32 SD image containing the file
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=35.0)
+        note_payload = b"HELLO_FROM_QEMU_WEB_SD_FILE\n"
+        conn.request(
+            "POST",
+            "/api/sd-file?path=/bruce/notes/web_drop.txt",
+            body=note_payload,
+            headers={"Origin": f"http://127.0.0.1:{srv.port}", "Content-Type": "application/octet-stream"},
+        )
+        res_sd = conn.getresponse()
+        sd_data = json.loads(res_sd.read().decode("utf-8"))
+        conn.close()
+        assert res_sd.status == 200 and sd_data["ok"] is True
+        assert srv.sd_path is not None and Path(srv.sd_path).is_file()
+        assert note_payload in Path(srv.sd_path).read_bytes(), "Expected dropped SD file inside QEMU's active FAT32 .img!"
+
+
 def test_hot_load_custom_firmware_bin_switches_to_qemu_and_boots(tmp_path):
     prod_bin = (REPO_ROOT / "Bruce-m5stack-cardputer.bin").read_bytes()
     with WebWorkbenchServer(

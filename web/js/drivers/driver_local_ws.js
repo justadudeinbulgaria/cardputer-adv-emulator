@@ -113,8 +113,8 @@ export class LocalWsDriver extends EmulatorDriver {
     this._sendJson({ type: "inject", kind, payload });
   }
 
-  async loadFirmwareBin(flash8MbUint8, name = "custom.bin", rawOriginalUint8 = null) {
-    const payload = rawOriginalUint8 || flash8MbUint8;
+  async loadFirmwareBin(flash8MbUint8, name = "custom.bin") {
+    const payload = flash8MbUint8;
     this.onStatus({ driver: "local-qemu", state: "loading", detail: `Booting ${name} in local QEMU...` });
     const res = await fetch(`${this.baseUrl}/api/load-firmware?name=${encodeURIComponent(name)}`, {
       method: "POST",

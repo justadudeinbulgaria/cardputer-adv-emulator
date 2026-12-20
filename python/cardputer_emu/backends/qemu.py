@@ -438,7 +438,7 @@ class QemuBackend(EmulatorBackend):
         qemu_exe = default_qemu_binary()
         if not qemu_exe.exists():
             raise FileNotFoundError(
-                f"Patched Espressif QEMU not found at {qemu_exe}. Run `bash tools/cardputer-emu/qemu/build_qemu.sh` first."
+                f"Patched Espressif QEMU not found at {qemu_exe}. Run `bash qemu/build_qemu.sh` first."
             )
 
         fw_bin = Path(self.config.firmware_bin) if self.config.firmware_bin else default_cardputer_bin()

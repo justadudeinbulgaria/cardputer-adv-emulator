@@ -124,7 +124,13 @@
 
         <div class="card-box" id="bin-inspector-card">
           <h3>Loaded Image / Inspection</h3>
-          <div id="qio-trap-warning" class="alert-box alert-warn" style="display:none;margin-bottom:8px"></div>
+          <div id="qio-trap-warning" class="alert-box alert-warn" style="display:none;margin-bottom:8px">
+            <div id="qio-trap-text" style="margin-bottom:6px"></div>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600">
+              <input type="checkbox" id="chk-fix-qio" checked />
+              <span>Patch byte[2] &rarr; 0x02 DIO for boot</span>
+            </label>
+          </div>
           <div class="kv-grid" id="bin-inspector-grid">
             <span class="kv-key">Active Mode</span><span id="meta-mode">--</span>
             <span class="kv-key">Image Name</span><span id="meta-name">Built-in BruceMod</span>
