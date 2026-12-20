@@ -1,0 +1,15 @@
+# Build & toolchain outputs
+build/
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+python/*.egg-info/
+.DS_Store
+.superpowers/
+
+# Ephemeral runtime sockets / shared memory / disk images
+*.shm
+*.sock
+*.img
+*.dylib
